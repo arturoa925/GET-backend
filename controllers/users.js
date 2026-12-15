@@ -6,8 +6,26 @@ const sequelize = require("../config/connection");
 const tokenauth = require("../utils/tokenauth");
 require("dotenv").config();
 const { v4: uuidv4 } = require("uuid");
-const sgMail = require("@sendgrid/mail");
-sgMail.setApiKey(process.env.SENDGRID_API_KEY);
+const sendEmail = require("./Sendgrid");
+const { unsubscribeUrls } = require("../utils/unsubscribeToken");
+const { buildSubscribeConfirmationEmail } = require("../utils/siteEmails");
+const {
+  computeReputation,
+  publicUserFields,
+} = require("../utils/reputation");
+
+const PROFILE_FIELDS = [
+  "displayName",
+  "headline",
+  "bio",
+  "location",
+  "profilePic",
+  "githubUrl",
+  "linkedinUrl",
+  "twitterUrl",
+  "websiteUrl",
+  "topics",
+];
 
 const JWT_SECRET = process.env.JWT_SECRET;
 
@@ -81,6 +99,12 @@ router.post("/login", async (req, res) => {
       return res.status(401).json({ message: "Invalid username or password" });
     }
 
+    if (!user.password) {
+      return res.status(401).json({
+        message: "This account uses Google or GitHub. Continue with that provider.",
+      });
+    }
+
     const isPasswordValid = await bcrypt.compare(
       req.body.password,
       user.password
@@ -102,14 +126,14 @@ router.post("/login", async (req, res) => {
   }
 });
 
-// * get user by id
+// * get user by id (public profile shape + computed reputation)
 router.get("/:id", async (req, res) => {
   try {
     const user = await Users.findByPk(req.params.id, {
       include: [
         {
-          model: Posts, // Fetch associated posts
-          attributes: ["id", "title", "content", "createdAt"], // Specify post fields
+          model: Posts,
+          attributes: ["id", "title", "content", "createdAt", "likes", "topics"],
         },
       ],
       attributes: [
@@ -117,12 +141,33 @@ router.get("/:id", async (req, res) => {
         "userName",
         "email",
         "profilePic",
-        "password",
+        "displayName",
+        "headline",
+        "bio",
+        "location",
+        "githubUrl",
+        "linkedinUrl",
+        "twitterUrl",
+        "websiteUrl",
         "topics",
-      ], // Fetch user fields
+        "createdAt",
+        "updatedAt",
+      ],
     });
 
-    res.status(200).json(user);
+    if (!user) {
+      return res.status(404).json({ message: "User not found" });
+    }
+
+    const reputation = await computeReputation(user.id);
+    const payload = {
+      ...publicUserFields(user),
+      email: user.email,
+      Posts: user.Posts,
+      reputation,
+    };
+
+    res.status(200).json(payload);
   } catch (err) {
     res.status(400).json(err);
   }
@@ -159,16 +204,23 @@ router.put("/:id", tokenauth, async (req, res) => {
       if (req.body.userName) {
         user.userName = req.body.userName;
       }
-      if (req.body.profilePic) {
-        user.profilePic = req.body.profilePic;
-      }
       if (req.body.password) {
         const hashedPassword = await bcrypt.hash(req.body.password, 10);
         user.password = hashedPassword;
       }
+      for (const field of PROFILE_FIELDS) {
+        if (Object.prototype.hasOwnProperty.call(req.body, field)) {
+          user[field] = req.body[field];
+        }
+      }
       await user.save();
       await user.reload();
-      res.status(200).json(user);
+      const reputation = await computeReputation(user.id);
+      res.status(200).json({
+        ...publicUserFields(user),
+        email: user.email,
+        reputation,
+      });
     } else {
       res.status(401).json({ message: "Unauthorized" });
     }
@@ -204,16 +256,23 @@ router.post("/subscribe/:id", tokenauth, async (req, res) => {
       subscribedToId: subscribedTo.id,
     });
 
-    // * Send email notification
-    const msg = {
-      to: subscriber.email,
-      from: "ayalaarturo925@gmail.com",
-      subject: "Now Following",
-      text: `Stay up to date with ${subscribedTo.userName}`,
-      html: `<p>Stay up to date with <strong>${subscribedTo.userName}</strong></p>`,
-    };
-
-    await sgMail.send(msg);
+    // * Confirmation email with profile CTA + signed unsubscribe link
+    const links = unsubscribeUrls({
+      subscriberId: subscriber.id,
+      subscribedToId: subscribedTo.id,
+    });
+    const mail = buildSubscribeConfirmationEmail({
+      subscriberName: subscriber.userName,
+      subscribedToName: subscribedTo.userName,
+      subscribedToId: subscribedTo.id,
+      unsubscribePageUrl: links.pageUrl,
+    });
+    await sendEmail(subscriber.email, mail.subject, mail.text, mail.html, {
+      unsubscribeApiUrl: links.apiUrl,
+      unsubscribePageUrl: links.pageUrl,
+      previewSlug: mail.previewSlug,
+      ctaUrl: mail.meta.ctaUrl,
+    });
 
     res.status(200).json(subscription);
   } catch (err) {

@@ -1,14 +1,19 @@
 const router = require("express").Router();
 const Users = require("../models/Users");
-const Posts  = require("../models/Posts");
+const Posts = require("../models/Posts");
 const Comments = require("../models/Comments");
 const jwt = require("jsonwebtoken");
 const tokenauth = require("../utils/tokenauth");
+const {
+  computeReputationMap,
+  publicUserFields,
+} = require("../utils/reputation");
 
 // * create a new comment
-router.post("/", async (req, res) => {
+router.post("/", tokenauth, async (req, res) => {
   try {
-    const { user_id, post_id, date, content, likes } = req.body;
+    const { post_id, date, content, likes } = req.body;
+    const user_id = req.user.id;
 
     if (!user_id || !post_id || !content) {
       return res.status(400).json({ error: "Required fields are missing" });
@@ -29,6 +34,44 @@ router.post("/", async (req, res) => {
   }
 });
 
+// * comments authored by a user (activity tab)
+router.get("/user/:user_id", async (req, res) => {
+  try {
+    const comments = await Comments.findAll({
+      where: { user_id: req.params.user_id },
+      include: [
+        { model: Users },
+        {
+          model: Posts,
+          attributes: ["id", "title", "user_id"],
+        },
+      ],
+      order: [["date", "DESC"]],
+    });
+
+    const reputations = await computeReputationMap(
+      comments.map((comment) => comment.User?.id).filter(Boolean)
+    );
+
+    const shaped = comments.map((comment) => {
+      const json =
+        typeof comment.toJSON === "function" ? comment.toJSON() : { ...comment };
+      const safeUser = publicUserFields(json.User);
+      json.User = safeUser
+        ? {
+            ...safeUser,
+            reputation: reputations[String(safeUser.id)] || null,
+          }
+        : null;
+      return json;
+    });
+
+    res.status(200).json(shaped);
+  } catch (err) {
+    console.error(err);
+    res.status(400).json(err);
+  }
+});
 
 // * get all comments for a post
 router.get("/:post_id", async (req, res) => {
@@ -38,7 +81,24 @@ router.get("/:post_id", async (req, res) => {
       include: [{ model: Users }],
     });
 
-    res.status(200).json(comments);
+    const reputations = await computeReputationMap(
+      comments.map((comment) => comment.User?.id).filter(Boolean)
+    );
+
+    const shaped = comments.map((comment) => {
+      const json =
+        typeof comment.toJSON === "function" ? comment.toJSON() : { ...comment };
+      const safeUser = publicUserFields(json.User);
+      json.User = safeUser
+        ? {
+            ...safeUser,
+            reputation: reputations[String(safeUser.id)] || null,
+          }
+        : null;
+      return json;
+    });
+
+    res.status(200).json(shaped);
   } catch (err) {
     console.error(err);
     res.status(400).json(err);

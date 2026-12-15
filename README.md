@@ -1,34 +1,63 @@
-# GET
+# GET (backend)
 
-<img width="1051" alt="Screenshot 2025-02-12 at 1 44 47 PM" src="https://github.com/user-attachments/assets/79fa9bb0-67d6-4698-a553-eded6e7b7a99" />
+API for **GET** — the developer insights network. Pair with the [frontend](https://github.com/kalisurf3r/GET-frontend).
 
-### The app is a platform for devs to share tips, code snippets, or links to any good resources.
+## Stack
 
-## Description
+- Node / Express
+- PostgreSQL + Sequelize
+- JWT auth
+- Google & GitHub OAuth
+- SendGrid (follow / profile emails)
 
-I was inspired by Stack Overflow and Reddit. I wanted to build an app that could be used by Developers every day. To share and to help are my wishes. Feel free to 
-share code snippets, share helpful links found from around the web, and help other developers. 
+## Setup
 
-## Getting Started 
+1. Copy env placeholders and fill in secrets:
 
-The only requirement here is Visual Studio Code ~ VS Code
+```bash
+cp .env.example .env
+```
 
-## Installation 
+2. Install and run:
 
-1. ``npm i``
-2.  ***OPTIONAL*** ``npm i nodemon`` for instant server refresh upon live changes being made
+```bash
+npm i
+npm start
+# or with nodemon:
+npm run watch
+```
 
-All dependencies are present in the package.json
+Default port: **3004**.
 
-## ***To Note*** 
+### Required env
 
-### This needs to be ran and paired with its fron-end counterpart 
+| Variable | Purpose |
+| -------- | ------- |
+| `DB_NAME`, `DB_USER`, `DB_PW` | Postgres |
+| `JWT_SECRET` | Sign session tokens |
+| `SENDGRID_API_KEY` | Outbound email (optional for local browse) |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google OAuth |
+| `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | GitHub OAuth |
+| `GOOGLE_REDIRECT_URI` | e.g. `http://127.0.0.1:3004/auth/google/callback` |
+| `GITHUB_REDIRECT_URI` | e.g. `http://127.0.0.1:3004/auth/github/callback` |
+| `CLIENT_WEB_URL` | Frontend origin, e.g. `http://localhost:5173` |
 
-## How to Run
+Register the redirect URIs in the Google Cloud and GitHub OAuth apps.
 
-1. ``npm run start``
-2. Or, if you installed nodemon ``npm run watch``
+## Main routes
+
+| Area | Paths |
+| ---- | ----- |
+| Users | `/users/signup`, `/users/login`, `/users/:id` |
+| Auth | `/auth/google`, `/auth/github`, `/auth/me` |
+| Posts | `/posts`, likes/dislikes, updates |
+| Comments | `/comments` (create requires JWT) |
+| Unsubscribe | `/unsubscribe/:token` |
+
+## CORS
+
+Allowed origins include local Vite (`http://localhost:5173`) and the deployed frontend.
 
 ## Help
 
-Reach out to my email, posted on my Github profile page. 
+Reach out via the email on my [GitHub profile](https://github.com/kalisurf3r).

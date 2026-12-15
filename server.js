@@ -11,6 +11,7 @@ const app = new express();
 
 const allowedOrigins = [
   "http://localhost:5173", // Local development frontend
+  "http://127.0.0.1:5173",
   "https://get-frontend.onrender.com", // Deployed frontend
 ];
 
@@ -37,7 +38,8 @@ app.use(routes);
 
 
 
-sequelize.sync({ force: false })
+// alter: true adds new nullable columns locally without wiping data
+sequelize.sync({ alter: true })
     .then(() => {
         app.listen(PORT, () => console.log(`App is listening on port: ${PORT}`));
     });

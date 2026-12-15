@@ -1,8 +1,8 @@
 const { Model, DataTypes } = require("sequelize");
 const sequelize = require("../config/connection");
 const bcrypt = require("bcrypt");
-const sgMail = require('@sendgrid/mail');
-sgMail.setApiKey(process.env.SENDGRID_API_KEY);
+const sendEmail = require("../controllers/Sendgrid");
+const { buildProfileUpdatedEmail } = require("../utils/siteEmails");
 
 
 
@@ -31,11 +31,51 @@ Users.init (
         },
         password: { 
             type: DataTypes.STRING, 
-            allowNull: false, 
+            allowNull: true, // null for Google / GitHub accounts
+        },
+        provider: {
+            type: DataTypes.STRING,
+            allowNull: true,
+        },
+        providerId: {
+            type: DataTypes.STRING,
+            allowNull: true,
         },
         profilePic: { 
             type: DataTypes.STRING, 
             allowNull: true, 
+        },
+        displayName: {
+            type: DataTypes.STRING,
+            allowNull: true,
+        },
+        headline: {
+            type: DataTypes.STRING,
+            allowNull: true,
+        },
+        bio: {
+            type: DataTypes.TEXT,
+            allowNull: true,
+        },
+        location: {
+            type: DataTypes.STRING,
+            allowNull: true,
+        },
+        githubUrl: {
+            type: DataTypes.STRING,
+            allowNull: true,
+        },
+        linkedinUrl: {
+            type: DataTypes.STRING,
+            allowNull: true,
+        },
+        twitterUrl: {
+            type: DataTypes.STRING,
+            allowNull: true,
+        },
+        websiteUrl: {
+            type: DataTypes.STRING,
+            allowNull: true,
         },
         topics: { 
             type: DataTypes.ARRAY(DataTypes.STRING),
@@ -56,8 +96,16 @@ Users.init (
         sequelize,
         hooks: {
             beforeCreate: async (newUserData) => {
-                newUserData.password = await bcrypt.hash(newUserData.password, 10);
+                if (newUserData.password) {
+                    newUserData.password = await bcrypt.hash(newUserData.password, 10);
+                }
                 return newUserData;
+            },
+            beforeUpdate: async (userData) => {
+                if (userData.changed("password") && userData.password) {
+                    userData.password = await bcrypt.hash(userData.password, 10);
+                }
+                return userData;
             },
             
             // afterCreate: async (newUserData) => {
@@ -71,14 +119,20 @@ Users.init (
             //     await sgMail.send(msg);
             // },
             afterUpdate: async (updatedUserData) => {
-                const msg = {
-                    to: updatedUserData.email,
-                    from: 'ayalaarturo925@gmail.com', // Use your verified sender
-                    subject: 'Your Profile Has Been Updated',
-                    text: `Hello ${updatedUserData.userName}, your profile has been updated. If you did not make this change, please contact support.`,
-                    html: `<p>Hello <strong>${updatedUserData.userName}</strong>,</p><p>Your profile has been updated. If you did not make this change, please contact support.</p>`,
-                };
-                await sgMail.send(msg);
+                const mail = buildProfileUpdatedEmail({
+                    userName: updatedUserData.userName,
+                    userId: updatedUserData.id,
+                });
+                await sendEmail(
+                    updatedUserData.email,
+                    mail.subject,
+                    mail.text,
+                    mail.html,
+                    {
+                        previewSlug: mail.previewSlug,
+                        ctaUrl: mail.meta.ctaUrl,
+                    }
+                );
             },
         },
         }

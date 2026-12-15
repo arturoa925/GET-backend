@@ -6,8 +6,64 @@ const jwt = require("jsonwebtoken");
 const tokenauth = require("../utils/tokenauth");
 const sendEmail = require("./Sendgrid");
 const Subscribe = require("../models/Subscribe");
+const { unsubscribeUrls } = require("../utils/unsubscribeToken");
+const {
+  buildNewPostAlertEmail,
+  buildPostCreatedEmail,
+} = require("../utils/siteEmails");
+const {
+  computeReputationMap,
+  publicUserFields,
+} = require("../utils/reputation");
 const { Op } = require("sequelize");
 const { getLinkPreview } = require("link-preview-js");
+
+const USER_PUBLIC_ATTRS = [
+  "id",
+  "userName",
+  "profilePic",
+  "displayName",
+  "headline",
+  "bio",
+  "location",
+  "githubUrl",
+  "linkedinUrl",
+  "twitterUrl",
+  "websiteUrl",
+  "topics",
+  "createdAt",
+];
+
+async function withAuthorReputation(posts) {
+  const list = Array.isArray(posts) ? posts : posts ? [posts] : [];
+  const userIds = [];
+  for (const post of list) {
+    if (post.User?.id) userIds.push(post.User.id);
+    for (const comment of post.Comments || []) {
+      if (comment.User?.id) userIds.push(comment.User.id);
+    }
+  }
+  const reputations = await computeReputationMap(userIds);
+
+  const attach = (user) => {
+    if (!user) return null;
+    const safe = publicUserFields(user);
+    return {
+      ...safe,
+      reputation: reputations[String(safe.id)] || null,
+    };
+  };
+
+  return list.map((post) => {
+    const json = typeof post.toJSON === "function" ? post.toJSON() : { ...post };
+    json.User = attach(json.User);
+    json.Comments = (json.Comments || []).map((comment) => ({
+      ...comment,
+      User: attach(comment.User),
+    }));
+    return json;
+  });
+}
 
 /// * create a new post
 router.post("/", tokenauth, async (req, res) => {
@@ -38,25 +94,46 @@ router.post("/", tokenauth, async (req, res) => {
       include: [{ model: Users, as: 'Subscriber' }],
     });
 
-    // * send email notification to subscribers
-    const subSubject = 'New Post Created';
-    const subText = `Hello, ${user.userName} has created a new post.`;
-    const subHtml = `<strong>Hello, ${user.userName} has created a new post.</strong>`;
-
-    const subEmailPromises = subscribers.map(subscriber => {
-      console.log(`Sending email to subscriber: ${subscriber.Subscriber.email}`);
-      return sendEmail(subscriber.Subscriber.email, subSubject, subText, subHtml);
+    // * Alert subscribers (signed unsubscribe + post link)
+    const subEmailPromises = subscribers.map((subscription) => {
+      const subscriberUser = subscription.Subscriber;
+      console.log(`Sending email to subscriber: ${subscriberUser.email}`);
+      const links = unsubscribeUrls({
+        subscriberId: subscription.subscriberId,
+        subscribedToId: subscription.subscribedToId,
+      });
+      const mail = buildNewPostAlertEmail({
+        authorName: user.userName,
+        postTitle: newPost.title,
+        postId: newPost.id,
+        unsubscribePageUrl: links.pageUrl,
+      });
+      return sendEmail(subscriberUser.email, mail.subject, mail.text, mail.html, {
+        unsubscribeApiUrl: links.apiUrl,
+        unsubscribePageUrl: links.pageUrl,
+        previewSlug: mail.previewSlug,
+        ctaUrl: mail.meta.ctaUrl,
+      });
     });
 
     await Promise.all(subEmailPromises);
 
-
-    // * Send email notification to post owner
-    const subject = 'New Post Created';
-    const text = `Hello ${user.userName}, you have successfully created a new post.`;
-    const html = `<strong>Hello ${user.userName}, you have successfully created a new post.</strong>`;
-
-    await sendEmail(user.email, subject, text, html);
+    // * Notice to post owner
+    const ownerMail = buildPostCreatedEmail({
+      authorName: user.userName,
+      postTitle: newPost.title,
+      postId: newPost.id,
+    });
+    await sendEmail(
+      user.email,
+      ownerMail.subject,
+      ownerMail.text,
+      ownerMail.html,
+      {
+        previewSlug: ownerMail.previewSlug,
+        ctaUrl: ownerMail.meta.ctaUrl,
+      }
+    );
 
     res.status(200).json(newPost);
   } catch (err) {
@@ -95,15 +172,15 @@ router.get("/", async (req, res) => {
   try {
     const posts = await Posts.findAll({
       include: [
-        { model: Users },
+        { model: Users, attributes: USER_PUBLIC_ATTRS },
         {
           model: Comments,
-          include: [{ model: Users }],
+          include: [{ model: Users, attributes: USER_PUBLIC_ATTRS }],
         },
       ],
     });
 
-    res.status(200).json(posts);
+    res.status(200).json(await withAuthorReputation(posts));
   } catch (err) {
     res.status(400).json(err);
   }
@@ -113,10 +190,15 @@ router.get("/", async (req, res) => {
 router.get("/:id", async (req, res) => {
   try {
     const post = await Posts.findByPk(req.params.id, {
-      include: [{ model: Users }],
+      include: [{ model: Users, attributes: USER_PUBLIC_ATTRS }],
     });
 
-    res.status(200).json(post);
+    if (!post) {
+      return res.status(404).json({ error: "Post not found" });
+    }
+
+    const [enriched] = await withAuthorReputation([post]);
+    res.status(200).json(enriched);
   } catch (err) {
     res.status(400).json(err);
   }
@@ -159,10 +241,10 @@ router.get("/user/:id", async (req, res) => {
       where: {
         user_id: req.params.id,
       },
-      include: [{ model: Users }],
+      include: [{ model: Users, attributes: USER_PUBLIC_ATTRS }],
     });
 
-    res.status(200).json(posts);
+    res.status(200).json(await withAuthorReputation(posts));
   } catch (err) {
     res.status(400).json(err);
   }
