@@ -1,6 +1,6 @@
 # GET (backend)
 
-API for **GET** — the developer insights network. Pair with the [frontend](https://github.com/kalisurf3r/GET-frontend).
+API for **GET** — the developer insights network. Pair with the [frontend](https://github.com/arturoa925/GET-frontend).
 
 ## Stack
 
@@ -60,4 +60,4 @@ Allowed origins include local Vite (`http://localhost:5173`) and the deployed fr
 
 ## Help
 
-Reach out via the email on my [GitHub profile](https://github.com/kalisurf3r).
+Reach out via the email on my [GitHub profile](https://github.com/arturoa925).
